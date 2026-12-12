@@ -84,7 +84,7 @@
     });
     const c = (r.moves || [])[0];
     let best = null;
-    if (c) best = (c.x < 0 || c.y < 0 || c.x >= N || c.y >= N) ? 'PASS' : 'ABCDEFGHJKLMNOPQRST'[c.x] + (N - c.y);
+    if (c) best = (c.x < 0 || c.y < 0 || c.x >= N || c.y >= N) ? 'pass' : 'ABCDEFGHJKLMNOPQRST'[c.x] + (N - c.y);
     return { wr: Math.round(r.rootWinRate * 1000) / 10, lead: Math.round(r.rootScoreLead * 10) / 10, best };
   }
 

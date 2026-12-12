@@ -9,7 +9,7 @@
 <x-dc>
 <helmet>
 <link rel="stylesheet" href="assets/styles.css?v=2">
-<script src="katago/engine.js?v=11"></script>
+<script src="katago/engine.js?v=12"></script>
 </helmet>
 
 <sc-if value="{{ isStats }}" hint-placeholder-val="{{ false }}">
@@ -716,7 +716,9 @@ class Component extends DCLogic {
     if (vari) { let b = B.pos[vari.base]; varBoards.push(b); for (let i = 0; i < vari.moves.length; i++) { const m = vari.moves[i]; b = applyMove(b, { x: m.x, y: m.y, stone: { c: m.c, m: -1, v: i + 1 } }, N) || b; varBoards.push(b); } }
     const nextColor = (base, moves) => { if (moves.length) return moves[moves.length - 1].c === 'B' ? 'W' : 'B'; if (base > 0) { const m = B.line.moves[base - 1]; return m.c === 'B' ? 'W' : 'B'; } return (parseInt(B.line.P.HA) > 0 || (B.line.setup.length && B.line.setup.every(q => q[0] === 'B'))) ? 'W' : 'B'; };
     const savedArr = Array.isArray(I.variations) ? I.variations : [];
-    const ai = hasBoard && I.ai && Array.isArray(I.ai.wr) && I.ai.wr.some(v => v != null) ? I.ai : null;
+    const ai0 = hasBoard && I.ai && Array.isArray(I.ai.wr) && I.ai.wr.some(v => v != null) ? I.ai : null;
+    // 舊版本機引擎把虛手存成大寫 PASS，統一成小寫 pass，避免把虛手當成 AI 推薦點
+    const ai = ai0 && Array.isArray(ai0.best) && ai0.best.some(b => b === 'PASS') ? Object.assign({}, ai0, { best: ai0.best.map(b => b === 'PASS' ? 'pass' : b) }) : ai0;
     const lossAt = i => { if (!ai || i < 1) return null; const b = ai.wr[i - 1], c = ai.wr[i], m = B.line.moves[i - 1]; if (b == null || c == null || !m) return null; return Math.max(0, Math.round((m.c === 'B' ? b - c : c - b) * 10) / 10); };
     const setVars = arr => this.patchInfo('variations', arr);
     const kpNos = new Set(d.points.map(p => Number(p.move_no)));

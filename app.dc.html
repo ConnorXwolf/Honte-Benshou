@@ -525,7 +525,7 @@ class Component extends DCLogic {
   async enter(profile) {
     const myCode = await this.api.myCode();
     this.setState({ profile, myCode, f: { code: '' }, page: 'overview', prof: { display_name: profile.display_name || '', level: profile.level || '' },
-      setDraft: Object.assign({}, DEF, profile.settings || {}), catSel: {}, renames: {} });
+      setDraft: Object.assign({}, DEF, profile.settings || {}), catSel: {}, renames: {}, rvDrafts: {}, thOpen: null, thDraft: {}, editing: null });
     await this.load();
   }
   async load(since) {
@@ -684,7 +684,7 @@ class Component extends DCLogic {
       const sl = slopeOf(trendB.map(b => b.v)), unit = span <= 14 ? '天' : '週';
       const tr = sl == null ? ['資料不足', 'tag-outline'] : sl > SC.trend ? ['進步', 'tag-accent-2'] : sl < -SC.trend ? ['退步', 'tag-accent'] : ['持平', 'tag-neutral'];
       const slopeText = sl == null ? '至少要 2 個區間各 3 題以上' : (sl >= 0 ? '+' : '') + f1(sl) + '%／' + unit;
-      const gaps = []; if (t.acc < SC.acc) gaps.push('差 ' + Math.ceil(SC.acc - t.acc) + '%'); if (t.n < SC.n) gaps.push('差 ' + (SC.n - t.n) + ' 題');
+      const gaps = []; if (t.acc < SC.acc) gaps.push('差 ' + Math.max(1, Math.round(SC.acc) - Math.round(t.acc)) + '%'); if (t.n < SC.n) gaps.push('差 ' + (SC.n - t.n) + ' 題');
       return { key, S: SC, arr, t, trendB, up, gapAcc: Math.max(0, SC.acc - t.acc), gapN: Math.max(0, SC.n - t.n),
         n: t.n, accPct: pct(t.acc), okT: f1(t.okT), badT: f1(t.badT), fastPct: t.nBad ? pct(t.fast / t.nBad * 100) : '—', redoBadPct: t.pb ? pct(t.pbBad / t.pb * 100) : '—',
         status: up ? '可升級' : gaps.join('、'), tagClass: up ? 'tag-accent-2' : 'tag-neutral',
@@ -798,7 +798,7 @@ class Component extends DCLogic {
 
     return Object.assign(base, {
       myCode: (s.myCode || '').replace(/(.{4})(?=.)/g, '$1-'),
-      copyCode: () => { try { navigator.clipboard.writeText(s.myCode); this.toast('已複製登入代碼'); } catch (e) { this.toast(s.myCode); } },
+      copyCode: () => { const code = s.myCode; try { navigator.clipboard.writeText(code).then(() => this.toast('已複製登入代碼'), () => this.toast(code)); } catch (e) { this.toast(code); } },
       navItems, meName: me.display_name || '（未命名）', meLevel: me.level || '等級未填',
       logout: () => this.logout(), shellCols: mobile ? 'minmax(0,1fr)' : '240px minmax(0,1fr)', mainPad: mobile ? '20px 16px 96px' : '32px 40px 48px',
       pageLabel: LABEL[s.page], loadingRows: s.loading,
@@ -825,7 +825,7 @@ class Component extends DCLogic {
         const RV = (me.settings || {}).reviewed || {};
         const NT = (me.settings || {}).notes || {};
         const DR = s.rvDrafts || {};
-        const doneOf = r => { const t = RV[r.pid]; return t && !(r.lastD > t && r.lastRes === '答錯') ? t : null; };
+        const doneOf = r => { const t = RV[r.pid]; return t && !(iso(r.lastD) > t && r.lastRes === '答錯') ? t : null; };
         const curSettings = () => (this.state.profile && this.state.profile.settings) || {};
         const commit = mutate => { const prev = curSettings(), settings = mutate(Object.assign({}, prev));
           this.setState(st => ({ profile: Object.assign({}, st.profile, { settings }) }));
@@ -851,7 +851,7 @@ class Component extends DCLogic {
       onProfName: e => this.setState({ prof: Object.assign({}, this.state.prof, { display_name: e.target.value }) }),
       onProfLevel: e => this.setState({ prof: Object.assign({}, this.state.prof, { level: e.target.value }) }),
       saveProf: () => this.run(() => savePatch({ display_name: s.prof.display_name.trim(), level: s.prof.level.trim() }), '已儲存'),
-      setFields, saveThresholds: () => this.run(() => savePatch({ settings: Object.assign({}, me.settings || {}, Object.keys(DEF).reduce((o, k) => { o[k] = draft[k]; return o; }, {})) }), '已儲存門檻'),
+      setFields, saveThresholds: () => Object.keys(DEF).some(k => !isFinite(Number(draft[k])) || Number(draft[k]) <= 0) ? this.toast('門檻要填大於 0 的數字') : this.run(() => savePatch({ settings: Object.assign({}, me.settings || {}, Object.keys(DEF).reduce((o, k) => { o[k] = draft[k]; return o; }, {})) }), '已儲存門檻'),
       catRows, canMerge: selIds.length >= 2, selCount: selIds.length, mergeName: s.mergeName,
       onMergeName: e => this.setState({ mergeName: e.target.value }), clearSel: () => this.setState({ catSel: {} }),
       doMerge: () => { const name = s.mergeName.trim(); if (!name) return this.toast('請輸入新組合名稱'); if (taken(name, selIds)) return this.toast('已有同名題型');
