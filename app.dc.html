@@ -16,7 +16,8 @@
 <script src="assets/ds_bundle.js?v=2"></script>
 <script src="config.js?v=5"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-<script src="api.js?v=5"></script>
+<script src="api.js?v=6"></script>
+<script src="xlsxio.js?v=1"></script>
 <style>body{margin:0;background:var(--color-bg)}a{color:var(--color-accent-700)}a:hover{color:var(--color-accent-800)}button{font-family:inherit}</style>
 </helmet>
 <div style="min-height:100vh;background:var(--color-bg);color:var(--color-text)">
@@ -317,6 +318,24 @@
                 </div>
                 <button class="btn btn-primary" style="align-self:flex-start" disabled="{{ busy }}" onClick="{{ saveThresholds }}">儲存門檻</button>
               </div>
+              <div class="card" style="padding:24px 26px;gap:14px">
+                <div><span class="card-title">101 做題數據</span><div style="font-size:13px;color:var(--color-neutral-700);margin-top:4px;text-wrap:pretty">把這個帳號所有的 101 做題紀錄匯出成 xlsx，或把既有的 xlsx 匯入本手。匯入時用「作業ID＋題序」判斷重複，本手已有的紀錄會略過，不會覆蓋。可匯入本手匯出的檔案，或「101圍棋作業統計」試算表下載的 xlsx（逐題明細＋作業明細）。</div></div>
+                <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">
+                  <button class="btn btn-primary" style="white-space:nowrap" disabled="{{ xlsxBusy }}" onClick="{{ doExport }}">{{ exportLabel }}</button>
+                  <label class="btn btn-secondary" style="white-space:nowrap;cursor:pointer;opacity:{{ impPickOpacity }}">選擇 xlsx 匯入<input type="file" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" onChange="{{ onImpFile }}" disabled="{{ xlsxBusy }}" style="display:none"></label>
+                </div>
+                <sc-if value="{{ hasXlsxStep }}" hint-placeholder-val="{{ false }}"><div style="font-size:13px;color:var(--color-neutral-700)">{{ xlsxStep }}</div></sc-if>
+                <sc-if value="{{ hasImp }}" hint-placeholder-val="{{ false }}">
+                  <div style="display:flex;flex-direction:column;gap:10px;padding:16px 20px;border-radius:24px;background:var(--color-bg)">
+                    <span style="font-weight:700;font-size:14px">匯入前確認</span>
+                    <sc-for list="{{ impLines }}" as="l" hint-placeholder-count="4"><div style="font-size:13px;text-wrap:pretty">{{ l.text }}</div></sc-for>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap">
+                      <button class="btn btn-primary" style="white-space:nowrap" disabled="{{ impDisabled }}" onClick="{{ confirmImp }}">{{ impBtn }}</button>
+                      <button class="btn btn-ghost" style="white-space:nowrap" disabled="{{ xlsxBusy }}" onClick="{{ cancelImp }}">取消</button>
+                    </div>
+                  </div>
+                </sc-if>
+              </div>
             </div>
             <div class="card" style="padding:24px 26px;gap:14px">
               <div><span class="card-title">題型分類</span><div style="font-size:13px;color:var(--color-neutral-700);margin-top:4px;text-wrap:pretty">每題依 101 題目頁面標示的題型歸類；有設定作業本名稱的題型，作業名稱含有這些字的整份作業都計入該題型。設為「只計錯題」的題型不計入答對率與題數統計，答錯的題目仍會列在錯題中。預設依等級拆開列出（例如 10K 死活、11K 死活）；勾選兩個以上可合併成新組合，合併後的組合可再按「拆分」還原。</div></div>
@@ -488,7 +507,7 @@ class Component extends DCLogic {
     page: 'overview', period: '4w', cFrom: iso(41), cTo: iso(0), combo: null, rvCombo: '全部', rvFirst: '全部', rvMin: 2, rvDone: '全部', rvDrafts: {},
     w: typeof window !== 'undefined' ? window.innerWidth : 1280,
     myCode: '', f: { code: '' }, authErr: '', authMsg: '', busy: false,
-    toast: '', editing: null, setDraft: Object.assign({}, DEF), catSel: {}, renames: {}, thOpen: null, thDraft: {}, mergeName: '', nc: { name: '', books: '' }, delCat: null, delOk: false, prof: { display_name: '', level: '' }
+    toast: '', imp: null, xlsxBusy: false, xlsxStep: '', editing: null, setDraft: Object.assign({}, DEF), catSel: {}, renames: {}, thOpen: null, thDraft: {}, mergeName: '', nc: { name: '', books: '' }, delCat: null, delOk: false, prof: { display_name: '', level: '' }
   };
   componentDidMount() {
     this.onResize = () => this.setState({ w: window.innerWidth });
@@ -847,6 +866,52 @@ class Component extends DCLogic {
       wqName: me.wq_username || '尚未綁定', lastSyncText: when(lastSyncAt), syncTagText: stale == null ? '尚未同步' : stale > staleLimit ? stale + ' 天未同步' : '已同步', syncTagClass: stale != null && stale <= staleLimit ? 'tag-accent-2' : 'tag-accent',
       syncSteps: syncSteps.map((text, i) => ({ no: i + 1, text })), logs, noLogs: !logs.length,
       bigGap: stale != null && stale > 20, gapText: `已經 ${stale} 天沒有同步。101 的作業清單只顯示最近 100 份（約三週到一個月），更早的作業可能已經捲出清單，同步後也補不回來。`,
+      ...(() => {
+        const imp = s.imp, stamp = () => { const x = tp(new Date()); return x.getFullYear() + pad(x.getMonth() + 1) + pad(x.getDate()) + '-' + pad(x.getHours()) + pad(x.getMinutes()); };
+        const xlsxRun = async (fn) => { this.setState({ xlsxBusy: true, xlsxStep: '' }); try { await fn(); } catch (e) { this.toast(e.message || String(e)); this.setState({ xlsxStep: '' }); } this.setState({ xlsxBusy: false }); };
+        const doExport = () => xlsxRun(async () => {
+          this.setState({ xlsxStep: '讀取全部做題紀錄…' });
+          const { rows, tasks } = await this.api.exportAll();
+          if (!rows.length) { this.setState({ xlsxStep: '' }); return this.toast('這個帳號還沒有做題紀錄'); }
+          const x = tp(new Date()), at = x.getFullYear() + '-' + pad(x.getMonth() + 1) + '-' + pad(x.getDate()) + ' ' + pad(x.getHours()) + ':' + pad(x.getMinutes());
+          const bytes = await window.WQXlsx.write(window.WQData.toBook(rows, tasks, { exportedAt: at, wq: me.wq_username || '' }));
+          const url = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+          const a = document.createElement('a'); a.href = url; a.download = 'benshou_101_' + stamp() + '.xlsx'; document.body.appendChild(a); a.click(); a.remove();
+          setTimeout(() => URL.revokeObjectURL(url), 10000);
+          this.setState({ xlsxStep: '已匯出 ' + rows.length + ' 題、' + tasks.length + ' 份作業。' });
+        });
+        const onImpFile = e => { const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return;
+          xlsxRun(async () => {
+            if (f.size > 30e6) throw new Error('檔案超過 30 MB，請確認選對檔案。');
+            this.setState({ imp: null, xlsxStep: '讀取 ' + f.name + '…' });
+            const parsed = window.WQData.fromBook(await window.WQXlsx.read(await f.arrayBuffer()));
+            if (!parsed.attempts.length) throw new Error('檔案裡沒有可匯入的做題紀錄。' + (parsed.warnings.length ? '（' + parsed.warnings.join('；') + '）' : ''));
+            this.setState({ xlsxStep: '比對本手已有的紀錄…' });
+            const keys = await this.api.attemptKeys();
+            const fresh = parsed.attempts.filter(a => !keys.has(a.task_id + '|' + a.idx));
+            const tids = new Set(fresh.map(a => a.task_id)), pids = new Set(fresh.map(a => a.problem_id));
+            this.setState({ xlsxStep: '', imp: { file: f.name, parsed, data: { attempts: fresh, tasks: parsed.tasks.filter(t => tids.has(t.id)), problems: parsed.problems.filter(p => pids.has(p.id)), overrides: parsed.overrides } } });
+          }); };
+        const days = imp ? imp.parsed.attempts.map(a => a.task_day).sort() : [];
+        const nNew = imp ? imp.data.attempts.length : 0, nOld = imp ? imp.parsed.attempts.length - nNew : 0;
+        const newDays = imp ? imp.data.attempts.map(a => a.task_day).sort() : [];
+        const impLines = !imp ? [] : [
+          '檔案：' + imp.file + '（' + imp.parsed.format + '，工作表「' + imp.parsed.sheetA + '」' + (imp.parsed.sheetT ? '＋「' + imp.parsed.sheetT + '」' : '') + '）',
+          '讀到 ' + imp.parsed.attempts.length + ' 題、' + imp.parsed.tasks.length + ' 份作業，日期 ' + days[0] + ' ～ ' + days[days.length - 1] + '。',
+          nNew ? '將新增 ' + nNew + ' 題（' + imp.data.tasks.length + ' 份作業，' + newDays[0] + ' ～ ' + newDays[newDays.length - 1] + '）；本手已有的 ' + nOld + ' 題會略過。' : '這些紀錄本手都已經有了（' + nOld + ' 題），不需要匯入。'
+        ].concat(imp.parsed.warnings.map(w => '注意：' + w)).concat(nNew ? ['寫入後會出現在總覽與錯題複習；要移除需要到資料庫手動刪除。'] : []).map(text => ({ text }));
+        return {
+          xlsxBusy: s.xlsxBusy, exportLabel: s.xlsxBusy && !imp ? '處理中…' : '匯出 xlsx', impPickOpacity: s.xlsxBusy ? .5 : 1,
+          hasXlsxStep: !!s.xlsxStep, xlsxStep: s.xlsxStep, doExport, onImpFile,
+          hasImp: !!imp, impLines, impDisabled: s.xlsxBusy || !nNew, impBtn: s.xlsxBusy ? '匯入中…' : '確認匯入 ' + nNew + ' 題',
+          cancelImp: () => this.setState({ imp: null, xlsxStep: '' }),
+          confirmImp: () => xlsxRun(async () => {
+            await this.api.importData(imp.data, step => this.setState({ xlsxStep: step }));
+            this.setState({ imp: null, xlsxStep: '已匯入 ' + nNew + ' 題、' + imp.data.tasks.length + ' 份作業。' });
+            this.toast('已匯入 ' + nNew + ' 題');
+            await this.load(newDays[0] < (this.state.rowsSince || iso(200)) ? newDays[0] : this.state.rowsSince);
+          })
+        }; })(),
       profName: s.prof.display_name, profLevel: s.prof.level,
       onProfName: e => this.setState({ prof: Object.assign({}, this.state.prof, { display_name: e.target.value }) }),
       onProfLevel: e => this.setState({ prof: Object.assign({}, this.state.prof, { level: e.target.value }) }),
