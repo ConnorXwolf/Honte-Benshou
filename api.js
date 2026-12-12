@@ -37,6 +37,42 @@ window.WQBoot = function () {
         }
         return out;
       },
+      // 匯出：這個帳號所有日期的逐題紀錄與作業
+      async exportAll() {
+        const id = await uid(); let rows = [], tasks = [];
+        for (let from = 0; ; from += 1000) {
+          const d = chk(await sb.from('attempts_v').select('*').eq('student_id', id).order('task_day').order('task_id').order('idx').range(from, from + 999));
+          rows = rows.concat(d); if (d.length < 1000) break;
+        }
+        for (let from = 0; ; from += 1000) {
+          const d = chk(await sb.from('tasks').select('id,upageid,task_day,submitted,name,difficulty,n,n_ok,score,cost_sec').eq('student_id', id).order('task_day').order('id').range(from, from + 999));
+          tasks = tasks.concat(d); if (d.length < 1000) break;
+        }
+        return { rows, tasks };
+      },
+      // 已存在的「作業ID|題序」，用來在匯入前算出哪些是新的
+      async attemptKeys() {
+        const id = await uid(), keys = new Set();
+        for (let from = 0; ; from += 1000) {
+          const d = chk(await sb.from('attempts').select('task_id,idx').eq('student_id', id).order('task_id').order('idx').range(from, from + 999));
+          d.forEach(r => keys.add(r.task_id + '|' + r.idx)); if (d.length < 1000) break;
+        }
+        return keys;
+      },
+      // 匯入：全部用 ignoreDuplicates，已存在的作業、題目、紀錄、自訂分類都不覆蓋
+      async importData(data, onStep) {
+        const id = await uid(); if (!id) throw new Error('請先登入');
+        const put = async (table, list, conflict, label) => {
+          for (let i = 0; i < list.length; i += 500) {
+            onStep && onStep(label + ' ' + Math.min(i + 500, list.length) + '／' + list.length);
+            chk(await sb.from(table).upsert(list.slice(i, i + 500), { onConflict: conflict, ignoreDuplicates: true }));
+          }
+        };
+        await put('tasks', data.tasks.map(t => ({ student_id: id, id: t.id, upageid: t.upageid, task_day: t.task_day, submitted: t.submitted, name: t.name, difficulty: t.difficulty, n: t.n, n_ok: t.n_ok, score: t.score, cost_sec: t.cost_sec })), 'student_id,id', '寫入作業');
+        await put('problems', data.problems.map(p => ({ id: p.id, publicid: p.publicid, levelname: p.levelname, qtypename: p.qtypename, blackfirst: p.blackfirst })), 'id', '寫入題目資訊');
+        await put('attempts', data.attempts.map(a => ({ student_id: id, task_id: a.task_id, idx: a.idx, problem_id: a.problem_id, ok: a.ok, sec: a.sec })), 'student_id,task_id,idx', '寫入做題紀錄');
+        await put('problem_overrides', data.overrides.map(o => ({ student_id: id, problem_id: o.problem_id, levelname: o.levelname, qtypename: o.qtypename })), 'student_id,problem_id', '寫入自訂分類');
+      },
       async logs() { const id = await uid(); return chk(await sb.from('sync_logs').select('*').eq('student_id', id).order('created_at', { ascending: false }).limit(20)); },
       async saveProfile(patch) { const id = await uid(); chk(await sb.from('profiles').update(patch).eq('id', id)); },
       async setOverride(problem_id, levelname, qtypename) {
@@ -145,6 +181,22 @@ window.WQBoot = function () {
       async rows(since) {
         await sleep(150);
         return gen().filter(r => r.task_day >= since).map(r => { const o = overrides[r.problem_id]; return Object.assign({}, r, { ov_levelname: o ? o.levelname : null, ov_qtypename: o ? o.qtypename : null }); });
+      },
+      async exportAll() { await sleep(150); const rows = await api.rows('1900-01-01'), tasks = new Map();
+        rows.forEach(r => { const t = tasks.get(r.task_id) || { id: r.task_id, upageid: null, task_day: r.task_day, submitted: r.task_day.replace(/-/g, '/') + ' 20:00', name: r.task_name, difficulty: r.difficulty, n: 0, n_ok: 0, score: null, cost_sec: 0 };
+          t.n++; if (r.ok) t.n_ok++; t.cost_sec += r.sec; t.score = Math.round(t.n_ok / t.n * 100); tasks.set(r.task_id, t); });
+        return { rows, tasks: [...tasks.values()] }; },
+      async attemptKeys() { return new Set(gen().map(r => r.task_id + '|' + r.idx)); },
+      async importData(data, onStep) {
+        const keys = new Set(gen().map(r => r.task_id + '|' + r.idx)), tmeta = new Map(), prob = new Map();
+        gen().forEach(r => { if (!tmeta.has(r.task_id)) tmeta.set(r.task_id, r); if (!prob.has(r.problem_id)) prob.set(r.problem_id, r); });
+        data.tasks.forEach(t => { if (!tmeta.has(t.id)) tmeta.set(t.id, { task_day: t.task_day, difficulty: t.difficulty, task_name: t.name }); });
+        data.problems.forEach(p => { if (!prob.has(p.id)) prob.set(p.id, { publicid: p.publicid, levelname: p.levelname, qtypename: p.qtypename, blackfirst: p.blackfirst }); });
+        data.overrides.forEach(o => { if (!overrides[o.problem_id]) overrides[o.problem_id] = { levelname: o.levelname, qtypename: o.qtypename }; });
+        for (let i = 0; i < data.attempts.length; i += 500) { onStep && onStep('寫入做題紀錄 ' + Math.min(i + 500, data.attempts.length) + '／' + data.attempts.length); await sleep(30); }
+        data.attempts.forEach(a => { const k = a.task_id + '|' + a.idx; if (keys.has(k)) return; keys.add(k); const t = tmeta.get(a.task_id) || {}, p = prob.get(a.problem_id) || {};
+          cache.push({ task_id: a.task_id, idx: a.idx, problem_id: a.problem_id, ok: a.ok, sec: a.sec, task_day: t.task_day || a.task_day, difficulty: t.difficulty || null, task_name: t.task_name || null,
+            publicid: p.publicid == null ? null : p.publicid, levelname: p.levelname || null, qtypename: p.qtypename || null, blackfirst: p.blackfirst == null ? null : p.blackfirst }); });
       },
       async logs() {
         const rows = gen();
