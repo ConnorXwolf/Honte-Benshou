@@ -140,7 +140,7 @@
                     <svg width="120" height="36" viewBox="0 0 120 36" style="margin-left:auto;overflow:visible"><line x1="0" x2="120" y1="{{ c.thrS }}" y2="{{ c.thrS }}" stroke="var(--color-neutral-400)" stroke-dasharray="3 3"></line><polyline points="{{ c.ptsS }}" fill="none" stroke="var(--color-accent)" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"></polyline></svg>
                   </span>
                   <span style="display:block;height:8px;border-radius:999px;background:var(--color-neutral-200);overflow:hidden"><span style="display:block;height:100%;width:{{ c.prog }};border-radius:999px;background:var(--color-accent-2-500)"></span></span>
-                  <span style="display:flex;font-size:12px;color:var(--color-neutral-700)"><span style="margin-right:auto">答對 {{ c.okT }}s · 錯題 {{ c.badT }}s</span><span style="display:flex;gap:10px"><span>快錯 {{ c.fastPct }}</span><span>重錯 {{ c.redoBadPct }}</span></span></span>
+                  <span style="display:flex;font-size:12px;color:var(--color-neutral-700)"><span style="margin-right:auto">答對 {{ c.okT }} · 錯題 {{ c.badT }}</span><span style="display:flex;gap:10px"><span>快錯 {{ c.fastPct }}</span><span>重錯 {{ c.redoBadPct }}</span></span></span>
                 </button>
               </sc-for>
             </div>
@@ -705,7 +705,7 @@ class Component extends DCLogic {
       const slopeText = sl == null ? '至少要 2 個區間各 3 題以上' : (sl >= 0 ? '+' : '') + f1(sl) + '%／' + unit;
       const gaps = []; if (t.acc < SC.acc) gaps.push('差 ' + Math.max(1, Math.round(SC.acc) - Math.round(t.acc)) + '%'); if (t.n < SC.n) gaps.push('差 ' + (SC.n - t.n) + ' 題');
       return { key, S: SC, arr, t, trendB, up, gapAcc: Math.max(0, SC.acc - t.acc), gapN: Math.max(0, SC.n - t.n),
-        n: t.n, accPct: pct(t.acc), okT: f1(t.okT), badT: f1(t.badT), fastPct: t.nBad ? pct(t.fast / t.nBad * 100) : '—', redoBadPct: t.pb ? pct(t.pbBad / t.pb * 100) : '—',
+        n: t.n, accPct: pct(t.acc), okT: t.nOk ? f1(t.okT) + 's' : '—', badT: t.nBad ? f1(t.badT) + 's' : '—', fastPct: t.nBad ? pct(t.fast / t.nBad * 100) : '—', redoBadPct: t.pb ? pct(t.pbBad / t.pb * 100) : '—',
         status: up ? '可升級' : gaps.join('、'), tagClass: up ? 'tag-accent-2' : 'tag-neutral',
         trendText: tr[0], trendClass: tr[1], slopeText,
         prog: Math.min(100, Math.round(Math.min(1, t.acc / SC.acc) * Math.min(1, t.n / SC.n) * 100)) + '%',
@@ -735,7 +735,7 @@ class Component extends DCLogic {
     const kpis = [
       { label: '做題數', value: String(T.n), sub: new Set(win.map(x => x.aid)).size + ' 份作業' },
       { label: '答對率', value: pct(T.acc), sub: accDiff == null ? '前一期無資料' : '比前一期 ' + (accDiff >= 0 ? '+' : '') + accDiff + '%' },
-      { label: '錯題／答對題用時', value: (T.okT ? f1(T.badT / T.okT) : '—') + '×', sub: f1(T.badT) + 's ／ ' + f1(T.okT) + 's' },
+      { label: '錯題／答對題用時', value: (T.okT && T.nBad ? f1(T.badT / T.okT) + '×' : '—'), sub: (T.nBad ? f1(T.badT) + 's' : '—') + ' ／ ' + (T.nOk ? f1(T.okT) + 's' : '—') },
       { label: '答錯兩次以上', value: reviewAll.length + ' 題', sub: '前次答錯再錯率 ' + (T.pb ? pct(T.pbBad / T.pb * 100) : '—') }
     ];
 
@@ -758,9 +758,9 @@ class Component extends DCLogic {
         dPts: linePts(B.map(b => b.v), 600, 220),
         dDots: B.map((b, i) => b.v == null ? null : { left: xs(i) + '%', top: ((100 - b.v) / 60 * 100) + '%', label: L <= 8 || i === L - 1 ? pct(b.v) : '' }).filter(Boolean),
         dBuckets: B.map((b, i) => ({ label: buckets[i].label, n: b.n })),
-        dTime: [{ label: '答對題', value: f1(t.okT) + 's', w: Math.round(t.okT / Math.max(t.okT, t.badT, 1) * 100) + '%', color: 'var(--color-accent-2-500)' },
-          { label: '錯題', value: f1(t.badT) + 's', w: Math.round(t.badT / Math.max(t.okT, t.badT, 1) * 100) + '%', color: 'var(--color-accent)' }],
-        dRatio: t.okT ? f1(t.badT / t.okT) + '×' : '—',
+        dTime: [{ label: '答對題', value: t.nOk ? f1(t.okT) + 's' : '—', w: Math.round(t.okT / Math.max(t.okT, t.badT, 1) * 100) + '%', color: 'var(--color-accent-2-500)' },
+          { label: '錯題', value: t.nBad ? f1(t.badT) + 's' : '—', w: Math.round(t.badT / Math.max(t.okT, t.badT, 1) * 100) + '%', color: 'var(--color-accent)' }],
+        dRatio: t.okT && t.nBad ? f1(t.badT / t.okT) + '×' : '—',
         dSpeed: [['快錯 ≤' + cur.S.fast + 's', t.fast, 'var(--color-accent)'], ['中間', t.nBad - t.fast - t.slow, 'var(--color-neutral-500)'], ['慢錯 ≥' + cur.S.slow + 's', t.slow, 'var(--color-accent-2-500)']]
           .map(([label, v, color]) => ({ label, color, w: t.nBad ? Math.round(v / t.nBad * 100) + '%' : '0%', value: (t.nBad ? pct(v / t.nBad * 100) : '—') + ' · ' + v })),
         dRedo: [{ label: '重做的題目', value: String(t.redo), sub: '之前做過' },
